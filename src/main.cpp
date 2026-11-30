@@ -45,7 +45,7 @@ int main(int argc, char **argv) {
   std::string out_dir = path + "opt_views/lambda_" + run + "/";
   std::filesystem::create_directories(out_dir);
 
-  bool generate = true;
+  bool generate = false;
 
   // GT
   Mesh gt_mesh;
