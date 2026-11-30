@@ -1,6 +1,15 @@
 #include "soft_raster_cu.h"
 #include <cub/cub.cuh>
 
+#ifdef _MSC_VER
+#include <intrin.h>
+static inline int __builtin_clz(unsigned int x) {
+  unsigned long idx;
+  _BitScanReverse(&idx, x);
+  return 31 - (int)idx;
+}
+#endif
+
 #define LOAD_PHASE (BLOCK_SIZE / 2)
 
 __constant__ CameraCUDA device_cams[MAX_CAMS]; // we use 41 but just in case
@@ -41,6 +50,19 @@ void SoftRasterizerCUDA::init_allocate(int total_views, int num_faces,
   int tiles_x = (m_w + BLOCK_X - 1) / BLOCK_X;
   int tiles_y = (m_h + BLOCK_Y - 1) / BLOCK_Y;
   m_ranges.resize(tiles_x * tiles_y * 2 * m_batch);
+
+  m_uv_grads.resize(num_verts * 2 * m_batch);
+}
+
+void SoftRasterizerCUDA::realloc(int num_faces, int num_verts) {
+
+  m_faces_data.resize(m_batch * num_faces);
+  m_tiles_touched.resize(m_batch * num_faces);
+
+  m_bbox.resize(num_faces * m_batch * 4);
+  cub::DeviceScan::InclusiveSum(nullptr, m_scan_bytes, m_tiles_touched.ptr,
+                                m_tiles_touched.ptr, m_batch * num_faces);
+  m_temp_cub.resize(m_scan_bytes);
 
   m_uv_grads.resize(num_verts * 2 * m_batch);
 }
@@ -860,8 +882,7 @@ __global__ void flag(unsigned long long *keys, int *flag, int num_edges) {
   int idx = threadIdx.x + blockDim.x * blockIdx.x;
   if (idx >= num_edges)
     return;
-  if (idx == 0 || keys[idx] != keys[idx - 1])
-    flag[idx] = 1;
+  flag[idx] = (idx == 0 || keys[idx] != keys[idx - 1]) ? 1 : 0;
 }
 
 __global__ void set_midpoints(int *offsets, unsigned long long *edges_sorted,
@@ -888,6 +909,54 @@ __global__ void set_midpoints(int *offsets, unsigned long long *edges_sorted,
   new_verts[output_id] = 0.5f * (v_a[0] + v_b[0]);
   new_verts[output_id + 1] = 0.5f * (v_a[1] + v_b[1]);
   new_verts[output_id + 2] = 0.5f * (v_a[2] + v_b[2]);
+}
+
+__global__ void reconstruct_faces_uvs(int *faces, int *face_edges,
+                                      int *new_faces, int num_verts,
+                                      int *faces_uvs, float *uvs,
+                                      float *new_uvs, int *new_faces_uvs,
+                                      int num_faces) {
+
+  int t = threadIdx.x + blockDim.x * blockIdx.x;
+  if (t >= num_faces)
+    return;
+
+  int3 f = *(int3 *)(&faces[3 * t]);
+  int a = f.x;
+  int b = f.y;
+  int c = f.z;
+
+  int ab = num_verts + face_edges[3 * t];
+  int bc = num_verts + face_edges[3 * t + 1];
+  int ca = num_verts + face_edges[3 * t + 2];
+
+  int3 *new_f = (int3 *)(&new_faces[12 * t]);
+  new_f[0] = make_int3(a, ab, ca);
+  new_f[1] = make_int3(ab, b, bc);
+  new_f[2] = make_int3(ca, bc, c);
+  new_f[3] = make_int3(ab, bc, ca);
+
+  // UVS
+  int3 face_uv = *(int3 *)(&faces_uvs[3 * t]);
+  float2 ua = ((float2 *)uvs)[face_uv.x];
+  float2 ub = ((float2 *)uvs)[face_uv.y];
+  float2 uc = ((float2 *)uvs)[face_uv.z];
+
+  float2 *_new_uvs = (float2 *)(&new_uvs[12 * t]);
+  _new_uvs[0] = ua;
+  _new_uvs[1] = ub;
+  _new_uvs[2] = uc;
+  _new_uvs[3] = make_float2(0.5f * (ua.x + ub.x), 0.5f * (ua.y + ub.y));
+  _new_uvs[4] = make_float2(0.5f * (ub.x + uc.x), 0.5f * (ub.y + uc.y));
+  _new_uvs[5] = make_float2(0.5f * (uc.x + ua.x), 0.5f * (uc.y + ua.y));
+
+  // new face_uvs
+  int base = 6 * t;
+  int3 *new_face_uvs = (int3 *)(&new_faces_uvs[12 * t]);
+  new_face_uvs[0] = make_int3(base + 0, base + 3, base + 5);
+  new_face_uvs[1] = make_int3(base + 3, base + 1, base + 4);
+  new_face_uvs[2] = make_int3(base + 5, base + 4, base + 2);
+  new_face_uvs[3] = make_int3(base + 3, base + 4, base + 5);
 }
 
 void SoftRasterizerCUDA::subdivide_midpoint(MeshCUDA &mesh) {
@@ -947,8 +1016,6 @@ void SoftRasterizerCUDA::subdivide_midpoint(MeshCUDA &mesh) {
   int unique_edges;
   flags.copy_from_device(&unique_edges, edges_num - 1, 1);
 
-  assert(unique_edges == 3 * faces / 2);
-
   new_verts.resize((verts + unique_edges) * 3);
   cudaMemcpy(new_verts.ptr, mesh.verts.ptr, verts * 3 * sizeof(float),
              cudaMemcpyDeviceToDevice);
@@ -958,4 +1025,23 @@ void SoftRasterizerCUDA::subdivide_midpoint(MeshCUDA &mesh) {
       new_verts.ptr, face_edges.ptr, verts, bits);
 
   // perform now subdivision and new vertex gen + uv etc
+  DeviceBuffer<float> new_uvs;
+  DeviceBuffer<int> new_faces_uvs;
+
+  new_uvs.resize(faces * 6 * 2);
+  new_faces_uvs.resize(faces * 4 * 3);
+
+  reconstruct_faces_uvs<<<grid_face, block>>>(
+      mesh.faces.ptr, face_edges.ptr, new_faces.ptr, verts, mesh.faces_uvs.ptr,
+      mesh.uvs.ptr, new_uvs.ptr, new_faces_uvs.ptr, faces);
+
+  mesh.verts.swap(new_verts);
+  mesh.faces.swap(new_faces);
+  mesh.n_verts = verts + unique_edges;
+  mesh.n_faces = 4 * faces;
+
+  mesh.uvs.swap(new_uvs);
+  mesh.faces_uvs.swap(new_faces_uvs);
+
+  // subdivision is done
 }

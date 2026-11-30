@@ -1,6 +1,7 @@
 #pragma once
 #include <cstddef>
 #include <cuda_runtime.h>
+#include <utility>
 
 template <typename T> struct DeviceBuffer {
   T *ptr = nullptr;
@@ -10,11 +11,20 @@ template <typename T> struct DeviceBuffer {
   DeviceBuffer() = default;
   ~DeviceBuffer() { cudaFree(ptr); }
 
+  DeviceBuffer(const DeviceBuffer &) = delete;
+  DeviceBuffer &operator=(const DeviceBuffer &) = delete;
+
+  void swap(DeviceBuffer &o) {
+    std::swap(ptr, o.ptr);
+    std::swap(n, o.n);
+    std::swap(cap, o.cap);
+  }
+
   void resize(size_t count) {
     if (n == count)
       return;
     cudaFree(ptr);
-    n = count;
+    n = cap = count;
     cudaMalloc(&ptr, n * sizeof(T));
   }
 

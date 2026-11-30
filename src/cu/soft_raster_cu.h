@@ -33,6 +33,7 @@ public:
 
   void init_allocate(int total_views, int num_faces,
                      std::vector<Image> &gt_images, int num_verts);
+  void realloc(int num_faces, int num_verts);
   void add_cameras(const std::vector<CameraCUDA> &cams);
   void cuda_free(); // free all that data... wont be necessary with device
                     // bufefr implementation

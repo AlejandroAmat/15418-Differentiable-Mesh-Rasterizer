@@ -18,8 +18,10 @@
 #include <random>
 
 int main(int argc, char **argv) {
-  float lambda = (argc > 1) ? std::stof(argv[1]) : 4 * 420.0f;
-  std::string run = (argc > 1) ? argv[1] : "420";
+
+  std::string dataset = (argc > 1) ? argv[1] : "demon";
+  float lambda = (argc > 2) ? std::stof(argv[1]) : 420.0f;
+  std::string run = (argc > 2) ? argv[1] : "420";
 
   int CUDA_BATCH_SIZE = 20;
 
@@ -35,8 +37,7 @@ int main(int argc, char **argv) {
   bool USE_CUDA = true;
   bool USE_CPP = false;
 
-  std::string dataset = "demon";
-  std::string path = "../data/" + dataset + "/";
+  std::string path = "../../data/" + dataset + "/";
 
   std::filesystem::create_directories(path + "train_views");
   std::filesystem::create_directories(path + "render_views");
@@ -144,11 +145,33 @@ int main(int argc, char **argv) {
 
     //-------------subdivision updates--------------
     if (iter == 160 || iter == 240 || iter == 320) {
-      opt_mesh.subdivide_midpoint();
-      adjacency = build_adjacency(opt_mesh);
-      lambda *= 2;
+      // cpu
+      // opt_mesh.subdivide_midpoint();
+      // adjacency = build_adjacency(opt_mesh);
+
       lr *= 0.9;
       optim.set_lr(lr);
+
+      // gpu
+      cuda_raster.subdivide_midpoint(opt_mesh_device);
+      std::cout << opt_mesh_device.n_faces;
+      opt_mesh.vertices().resize(opt_mesh_device.n_verts);
+      opt_mesh.faces().resize(opt_mesh_device.n_faces);
+      opt_mesh.faces_uvs().resize(opt_mesh_device.n_faces);
+      opt_mesh.uvs().resize(opt_mesh_device.uvs.n / 2);
+      opt_mesh_device.verts.get_from_device(
+          (float *)opt_mesh.vertices().data());
+      opt_mesh_device.faces.get_from_device((int *)opt_mesh.faces().data());
+      opt_mesh_device.faces_uvs.get_from_device(
+          (int *)opt_mesh.faces_uvs().data());
+      opt_mesh_device.uvs.get_from_device((float *)opt_mesh.uvs().data());
+
+      opt_mesh_device.upload_to_device(opt_mesh);
+
+      cuda_raster.realloc(opt_mesh_device.n_faces, opt_mesh_device.n_verts);
+
+      mesh_optim_cu.set_lr(lr);
+      lambda *= 2;
       last_subdiv = iter;
     }
     if (iter > 400 && iter % 30 == 0) {
@@ -158,7 +181,7 @@ int main(int argc, char **argv) {
     int since = iter - last_subdiv;
     float warm = std::min(1.0f, 0.1f + since / 10.0f);
     optim.set_lr(lr * warm);
-    // mesh_optim_cu.set_lr(lr * warm);
+    mesh_optim_cu.set_lr(lr * warm);
     //------------------------------------------------
 
     std::shuffle(order.begin(), order.end(), rng);
@@ -225,11 +248,7 @@ int main(int argc, char **argv) {
     std::cout << "\n GPU: " << duration_gpu.count() << std::endl;
 
     if (iter % 5 == 0) {
-      // printf("iter %d  loss %.6f\n", iter, batch_loss);
-      // printf("iter %d  loss_lapl %.6f\n", iter, lapl_loss);
-      // printf("iter %d  loss_tex %.6f\n", iter, batch_rgb);
       for (int idx : {0, 7, 14, 26}) {
-        // for (int idx : {0}) {
 
         Image shaded(WIDTH, HEIGHT, 4);
 
@@ -241,7 +260,7 @@ int main(int argc, char **argv) {
         // shaded.write_png(out_dir + "shaded_" + std::to_string(idx) + "_f" +
         //                  std::to_string(iter / 5) + ".png");
         shaded.write_png(out_dir + "shaded_" + std::to_string(idx) + "_f" +
-                         std::to_string('final') + ".png");
+                         ".png");
       }
     }
   }

@@ -4,6 +4,10 @@ set(CMAKE_CXX_COMPILER /usr/bin/g++-11)
 set(CMAKE_CUDA_HOST_COMPILER /usr/bin/g++-11)
 project(diff_rast_418 LANGUAGES CXX CUDA)
 
+if(MSVC)
+  add_compile_definitions(_USE_MATH_DEFINES)
+endif()
+
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
