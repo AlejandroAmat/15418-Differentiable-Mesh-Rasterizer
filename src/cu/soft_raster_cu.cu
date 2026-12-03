@@ -291,8 +291,9 @@ __global__ void render(int *ranges, int *faces_sorted, FaceData *face_data,
 
   int view_id = blockIdx.z;
   int thread_id = threadIdx.y * BLOCK_X + threadIdx.x;
-  int px = threadIdx.x + blockIdx.x * BLOCK_X;
-  int py = threadIdx.y + blockIdx.y * BLOCK_Y;
+  int lane = thread_id & 31, warp = thread_id >> 5;
+  int px = blockIdx.x * BLOCK_X + (warp & 1) * 8 + (lane & 7);
+  int py = blockIdx.y * BLOCK_Y + (warp >> 1) * 4 + (lane >> 3);
   int global_pix = params.w * params.h * view_id + py * params.w + px;
   int key_id =
       view_id * gridDim.x * gridDim.y + blockIdx.y * gridDim.x + blockIdx.x;
@@ -444,8 +445,9 @@ __global__ void bwd_render_warp_reduction(
 
   int view_id = blockIdx.z;
   int thread_id = threadIdx.y * BLOCK_X + threadIdx.x;
-  int px = threadIdx.x + blockIdx.x * BLOCK_X;
-  int py = threadIdx.y + blockIdx.y * BLOCK_Y;
+  int lane = thread_id & 31, warp = thread_id >> 5;
+  int px = blockIdx.x * BLOCK_X + (warp & 1) * 8 + (lane & 7);
+  int py = blockIdx.y * BLOCK_Y + (warp >> 1) * 4 + (lane >> 3);
   int global_pix = params.w * params.h * view_id + py * params.w + px;
   int key_id =
       view_id * gridDim.x * gridDim.y + blockIdx.y * gridDim.x + blockIdx.x;
@@ -922,8 +924,11 @@ __global__ void bwd_render(int *ranges, int *faces_sorted, FaceData *face_data,
 
   int view_id = blockIdx.z;
   int thread_id = threadIdx.y * BLOCK_X + threadIdx.x;
-  int px = threadIdx.x + blockIdx.x * BLOCK_X;
-  int py = threadIdx.y + blockIdx.y * BLOCK_Y;
+  // int px = threadIdx.x + blockIdx.x * BLOCK_X;
+  // int py = threadIdx.y + blockIdx.y * BLOCK_Y;
+  int lane = thread_id & 31, warp = thread_id >> 5;
+  int px = blockIdx.x * BLOCK_X + (warp & 1) * 8 + (lane & 7);
+  int py = blockIdx.y * BLOCK_Y + (warp >> 1) * 4 + (lane >> 3);
   int global_pix = params.w * params.h * view_id + py * params.w + px;
   int key_id =
       view_id * gridDim.x * gridDim.y + blockIdx.y * gridDim.x + blockIdx.x;
