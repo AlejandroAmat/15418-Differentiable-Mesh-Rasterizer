@@ -81,4 +81,6 @@ private:
 
   DeviceBuffer<float> m_uv_grads;
   RasterParamsDevice m_params;
+
+  int init_faces = 0;
 };

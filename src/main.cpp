@@ -175,7 +175,7 @@ int main(int argc, char **argv) {
       last_subdiv = iter;
     }
     if (iter > 400 && iter % 30 == 0) {
-      lambda *= 0.8;
+      lambda *= 0.99;
     }
 
     int since = iter - last_subdiv;
@@ -245,23 +245,24 @@ int main(int argc, char **argv) {
     auto duration_gpu = std::chrono::duration_cast<std::chrono::milliseconds>(
         end_gpu_fwd - start_gpu);
 
-    std::cout << "\n GPU: " << duration_gpu.count() << std::endl;
+    // std::cout << "\n GPU: " << duration_gpu.count() << std::endl;
 
-    if (iter % 5 == 0) {
-      for (int idx : {0, 7, 14, 26}) {
+    // if (iter % 5 == 0) {
+    //   for (int idx : {0, 7, 14, 26}) {
 
-        Image shaded(WIDTH, HEIGHT, 4);
+    //     Image shaded(WIDTH, HEIGHT, 4);
 
-        opt_mesh_device.verts.get_from_device(
-            (float *)opt_mesh.vertices().data());
-        opt_tex_device.data.get_from_device(&opt_tex.image().at(0, 0));
+    //     opt_mesh_device.verts.get_from_device(
+    //         (float *)opt_mesh.vertices().data());
+    //     opt_tex_device.data.get_from_device(&opt_tex.image().at(0, 0));
 
-        raster.render_shaded(opt_mesh, opt_tex, idx, shaded);
-        // shaded.write_png(out_dir + "shaded_" + std::to_string(idx) + "_f" +
-        //                  std::to_string(iter / 5) + ".png");
-        shaded.write_png(out_dir + "shaded_" + std::to_string(idx) + "_f" +
-                         ".png");
-      }
-    }
+    //     raster.render_shaded(opt_mesh, opt_tex, idx, shaded);
+    //     // shaded.write_png(out_dir + "shaded_" + std::to_string(idx) + "_f"
+    //     // +
+    //     //                  std::to_string(iter / 5) + ".png");
+    //     shaded.write_png(out_dir + "shaded_" + std::to_string(idx) + "_f" +
+    //                      ".png");
+    //   }
+    // }
   }
 }

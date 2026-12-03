@@ -13,7 +13,7 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
 set(CMAKE_CUDA_STANDARD 17)
 set(CMAKE_CUDA_STANDARD_REQUIRED ON)
-set(CMAKE_CUDA_ARCHITECTURES 75)
+set(CMAKE_CUDA_ARCHITECTURES "75;86")
 
 if(NOT CMAKE_BUILD_TYPE)
   set(CMAKE_BUILD_TYPE Release)
@@ -32,6 +32,9 @@ add_executable(diff_rast_418
   src/cu/soft_raster_cu.cu
   src/cu/optimizer_cu.cu
 )
+
+target_compile_options(diff_rast_418 PRIVATE
+    $<$<COMPILE_LANGUAGE:CUDA>:-lineinfo --use_fast_math>)
 find_package(CUDAToolkit REQUIRED)
 target_link_libraries(diff_rast_418 PRIVATE CUDA::cudart)
 
