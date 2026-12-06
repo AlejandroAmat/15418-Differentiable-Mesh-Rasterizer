@@ -1,9 +1,11 @@
 cmake_minimum_required(VERSION 3.18)
+
 if(EXISTS /usr/bin/g++-11)
   set(CMAKE_C_COMPILER   /usr/bin/gcc-11)
   set(CMAKE_CXX_COMPILER /usr/bin/g++-11)
   set(CMAKE_CUDA_HOST_COMPILER /usr/bin/g++-11)
 endif()
+
 project(diff_rast_418 LANGUAGES CXX CUDA)
 
 if(MSVC)
@@ -35,8 +37,16 @@ add_executable(diff_rast_418
   src/cu/optimizer_cu.cu
 )
 
+option(USE_NCCL "Use NCCL" OFF)
+if(USE_NCCL)
+  find_library(NCCL_LIB nccl REQUIRED)
+  target_link_libraries(diff_rast_418 PRIVATE ${NCCL_LIB})
+  target_compile_definitions(diff_rast_418 PRIVATE USE_NCCL)
+endif()
+
 target_compile_options(diff_rast_418 PRIVATE
     $<$<COMPILE_LANGUAGE:CUDA>:-lineinfo --use_fast_math>)
+    
 find_package(CUDAToolkit REQUIRED)
 target_link_libraries(diff_rast_418 PRIVATE CUDA::cudart)
 

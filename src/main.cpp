@@ -18,6 +18,10 @@
 #include <random>
 #include <thread>
 
+#ifdef USE_NCCL
+#include <nccl.h>
+#endif
+
 struct GpuCtx {
   int id_device;
   SoftRasterizerCUDA raster;
@@ -57,7 +61,40 @@ int main(int argc, char **argv) {
   std::string out_dir = path + "opt_views/lambda_" + run + "/";
   std::filesystem::create_directories(out_dir);
 
-  bool generate = true;
+  bool generate = false;
+
+// NCLL comm
+#ifdef USE_NCCL
+
+  std::vector<ncclComm_t> comms(num_gpus);
+  std::vector<int> devices(num_gpus);
+  std::iota(devices.begin(), devices.end(), 0);
+
+  if (num_gpus > 1)
+    ncclCommInitAll(comms.data(), num_gpus, devices.data());
+
+#endif
+
+#ifdef USE_NCCL
+  const char *nccl_str = "ON";
+#else
+  const char *nccl_str = "OFF";
+#endif
+  printf("--- config ---\n"
+         "dataset:        %s\n"
+         "num_gpus:       %d\n"
+         "n_views:        %d\n"
+         "BATCH_SIZE:     %d (views/iter, total)\n"
+         "views_per_gpu:  %d\n"
+         "CUDA_BATCH:     %d (views/call)\n"
+         "rounds/gpu:     %d\n"
+         "lambda:         %.2f\n"
+         "n_iters:        %d\n"
+         "resolution:     %dx%d\n"
+         "NCCL:           %s\n"
+         "================\n",
+         dataset.c_str(), num_gpus, n_views, BATCH_SIZE, views_per_gpu,
+         CUDA_BATCH_SIZE, rounds, lambda, n_iters, WIDTH, HEIGHT, nccl_str);
 
   // GT
   Mesh gt_mesh;
@@ -207,7 +244,19 @@ int main(int argc, char **argv) {
                             w_rgb);
       }
 
-      // Here we need a reduction so all the gpus have the complete gradient
+// Here we need a reduction so all the gpus have the complete gradient
+#ifdef USE_NCCL
+      if (num_gpus > 1) {
+        ncclAllReduce(ctx.mesh.grads.ptr, ctx.mesh.grads.ptr,
+                      ctx.mesh.n_verts * 3, ncclFloat, ncclSum, comms[gpu_id],
+                      0);
+        if (iter >= tex_start)
+          ncclAllReduce(ctx.tex.grads.ptr, ctx.tex.grads.ptr,
+                        (size_t)ctx.tex.w * ctx.tex.h * 3, ncclFloat, ncclSum,
+                        comms[gpu_id], 0);
+      }
+#endif
+
       ctx.raster.laplacian_reg(ctx.mesh, lambda);
       ctx.mesh_optim.step(ctx.mesh.verts.ptr, ctx.mesh.grads.ptr,
                           ctx.mesh.n_verts * 3);
@@ -236,22 +285,27 @@ int main(int argc, char **argv) {
                      .count()
               << std::endl;
 
-    if (iter % 5 == 0) {
-      cudaSetDevice(0);
+    // if (iter % 5 == 0) {
+    //   cudaSetDevice(0);
 
-      GpuCtx &cx0 = *gpu_ctxs[0];
-      cx0.mesh.verts.get_from_device((float *)opt_mesh.vertices().data());
-      cx0.tex.data.get_from_device(&opt_tex.image().at(0, 0));
+    //   GpuCtx &cx0 = *gpu_ctxs[0];
+    //   cx0.mesh.verts.get_from_device((float *)opt_mesh.vertices().data());
+    //   cx0.tex.data.get_from_device(&opt_tex.image().at(0, 0));
 
-      for (int idx : {0, 7, 14, 26}) {
-        Image shaded(WIDTH, HEIGHT, 4);
-        raster.render_shaded(opt_mesh, opt_tex, idx, shaded);
-        shaded.write_png(out_dir + "shaded_" + std::to_string(idx) + "_f" +
-                         ".png");
-      }
-    }
+    //   for (int idx : {0, 7, 14, 26}) {
+    //     Image shaded(WIDTH, HEIGHT, 4);
+    //     raster.render_shaded(opt_mesh, opt_tex, idx, shaded);
+    //     shaded.write_png(out_dir + "shaded_" + std::to_string(idx) + "_f" +
+    //                      ".png");
+    //   }
+    // }
   }
   // free
+#ifdef USE_NCCL
+  if (num_gpus > 1)
+    for (auto &cm : comms)
+      ncclCommDestroy(cm);
+#endif
   for (int gpu = 0; gpu < num_gpus; gpu++) {
     cudaSetDevice(gpu);
     delete gpu_ctxs[gpu];
