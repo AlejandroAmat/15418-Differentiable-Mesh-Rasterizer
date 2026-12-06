@@ -16,6 +16,7 @@
 #include <iostream>
 #include <numeric>
 #include <random>
+#include <thread>
 
 struct GpuCtx {
   int id_device;
@@ -24,7 +25,8 @@ struct GpuCtx {
   TextureCUDA tex;
   AdamCUDA mesh_optim, tex_optim;
 
-  GpuCtx(int d, int w, int h, int views, float lr, float lr_tex): id_device(d), raster(w,h,views), mesh_optim(lr), tex_optim(lr_tex){}
+  GpuCtx(int d, int w, int h, int views, float lr, float lr_tex)
+      : id_device(d), raster(w, h, views), mesh_optim(lr), tex_optim(lr_tex) {}
 };
 
 int main(int argc, char **argv) {
@@ -42,8 +44,10 @@ int main(int argc, char **argv) {
 
   float scale;
 
-  bool USE_CUDA = true;
-  bool USE_CPP = false;
+  int views_per_gpu = BATCH_SIZE / num_gpus;
+  if (num_gpus > 1)
+    CUDA_BATCH_SIZE = views_per_gpu;
+  int rounds = views_per_gpu / CUDA_BATCH_SIZE;
 
   std::string path = "../data/" + dataset + "/";
 
@@ -73,28 +77,17 @@ int main(int argc, char **argv) {
   Mesh opt_mesh;
   create_sphere(opt_mesh, center, 0.8 * scale, NUM_FACES_START);
   compute_sphere_uvs(opt_mesh, center);
-  std::vector<std::vector<int>> adjacency = build_adjacency(opt_mesh);
-  std::vector<Vec3F> grad(opt_mesh.vertices().size());
 
   //:::::::::::::::
   //::::Text::::::
   // host
   Texture opt_tex;
   opt_tex.init(512, 512, 0.5f);
-  Image tex_grad(opt_tex.get_w(), opt_tex.get_h(), 3);
-  TextureCUDA opt_tex_device;
 
   // ADAM params
   float lr_tex = 0.02f;
-  Adam tex_optim(lr_tex);
   float lr = 0.0060f;
-  Adam optim(lr);
-
-  AdamCUDA tex_optim_cu(lr_tex);
-  AdamCUDA mesh_optim_cu(lr);
-
   int tex_start = 50;
-  LossData loss;
 
   // random batches
   std::vector<int> order(n_views);
@@ -135,139 +128,132 @@ int main(int argc, char **argv) {
     gt_views.push_back(std::move(gt));
   }
 
-  if (USE_CUDA) {
-    cuda_raster.add_cameras(device_cams);
-    opt_tex_device.upload_to_device(opt_tex);
-    opt_mesh_device.upload_to_device(opt_mesh);
-    cuda_raster.init_allocate(n_views, (int)opt_mesh.faces().size(), gt_views,
-                              opt_mesh.vertices().size());
+  std::vector<GpuCtx *> gpu_ctxs(num_gpus);
+  for (int gpu = 0; gpu < num_gpus; gpu++) {
+    cudaSetDevice(gpu);
+    gpu_ctxs[gpu] = new GpuCtx(gpu, WIDTH, HEIGHT, CUDA_BATCH_SIZE, lr, lr_tex);
+    GpuCtx &ctx = *gpu_ctxs[gpu];
+    ctx.raster.add_cameras(device_cams);
+    ctx.tex.upload_to_device(opt_tex);
+    ctx.mesh.upload_to_device(opt_mesh);
+    ctx.raster.init_allocate(n_views, (int)opt_mesh.faces().size(), gt_views,
+                             opt_mesh.vertices().size());
   }
 
   for (int iter = 0; iter < n_iters; iter++) {
-
-    float t = std::min(iter / 200.0f, 1.0f);
-    raster.set_sigma(7.0f * std::pow(0.1f / 12.0f, t));
-    cuda_raster.set_sigma(7.0f * std::pow(0.1f / 12.0f, t));
-
+    // Info seen by all GPUs
     //-------------subdivision updates--------------
     if (iter == 160 || iter == 240 || iter == 320) {
-      // cpu
-      // opt_mesh.subdivide_midpoint();
-      // adjacency = build_adjacency(opt_mesh);
 
       lr *= 0.9;
-      optim.set_lr(lr);
 
       // gpu
-      cuda_raster.subdivide_midpoint(opt_mesh_device);
-      opt_mesh.vertices().resize(opt_mesh_device.n_verts);
-      opt_mesh.faces().resize(opt_mesh_device.n_faces);
-      opt_mesh.faces_uvs().resize(opt_mesh_device.n_faces);
-      opt_mesh.uvs().resize(opt_mesh_device.uvs.n / 2);
-      opt_mesh_device.verts.get_from_device(
-          (float *)opt_mesh.vertices().data());
-      opt_mesh_device.faces.get_from_device((int *)opt_mesh.faces().data());
-      opt_mesh_device.faces_uvs.get_from_device(
-          (int *)opt_mesh.faces_uvs().data());
-      opt_mesh_device.uvs.get_from_device((float *)opt_mesh.uvs().data());
+      cudaSetDevice(0);
+      GpuCtx &cx0 = *gpu_ctxs[0];
+      cx0.raster.subdivide_midpoint(cx0.mesh);
+      opt_mesh.vertices().resize(cx0.mesh.n_verts);
+      opt_mesh.faces().resize(cx0.mesh.n_faces);
+      opt_mesh.faces_uvs().resize(cx0.mesh.n_faces);
+      opt_mesh.uvs().resize(cx0.mesh.uvs.n / 2);
 
-      opt_mesh_device.upload_to_device(opt_mesh);
+      cx0.mesh.verts.get_from_device((float *)opt_mesh.vertices().data());
+      cx0.mesh.faces.get_from_device((int *)opt_mesh.faces().data());
+      cx0.mesh.faces_uvs.get_from_device((int *)opt_mesh.faces_uvs().data());
+      cx0.mesh.uvs.get_from_device((float *)opt_mesh.uvs().data());
 
-      cuda_raster.realloc(opt_mesh_device.n_faces, opt_mesh_device.n_verts);
+      for (int gpu = 0; gpu < num_gpus; gpu++) {
+        cudaSetDevice(gpu);
+        GpuCtx &cx = *gpu_ctxs[gpu];
+        cx.mesh.upload_to_device(opt_mesh);
+        cx.raster.realloc(cx.mesh.n_faces, cx.mesh.n_verts);
+        cx.mesh_optim.set_lr(lr);
+      }
 
-      mesh_optim_cu.set_lr(lr);
       lambda *= 2;
       last_subdiv = iter;
     }
+
     if (iter > 400 && iter % 30 == 0) {
       lambda *= 0.99;
     }
 
     int since = iter - last_subdiv;
     float warm = std::min(1.0f, 0.1f + since / 10.0f);
-    optim.set_lr(lr * warm);
-    mesh_optim_cu.set_lr(lr * warm);
-    //------------------------------------------------
+    float t = std::min(iter / 200.0f, 1.0f);
 
     std::shuffle(order.begin(), order.end(), rng);
-    double batch_loss = 0;
-    double batch_rgb = 0;
-    grad.assign(opt_mesh.vertices().size(), Vec3F{0, 0, 0});
-    tex_grad.fill(0.0f);
 
     float w_rgb = (iter >= tex_start) ? 1.0f : 0.0f;
 
-    //---------------------------------------------------
+    // Per-GPU work
+    // encapsualte in lambda as we use many local variables..
 
-    int rounds = BATCH_SIZE / CUDA_BATCH_SIZE;
+    auto per_gpu_work = [&](int gpu_id) {
+      cudaSetDevice(gpu_id);
+      GpuCtx &ctx = *gpu_ctxs[gpu_id];
 
-    opt_mesh_device.grads.set_zero();
-    opt_tex_device.grads.set_zero();
+      ctx.raster.set_sigma(7.0f * std::pow(0.1f / 12.0f, t));
+      ctx.mesh_optim.set_lr(lr * warm);
+
+      ctx.mesh.grads.set_zero();
+      ctx.tex.grads.set_zero();
+
+      for (int b = 0; b < rounds; ++b) {
+
+        ctx.raster.forward(ctx.mesh, ctx.tex, order,
+                           gpu_id * views_per_gpu + b * CUDA_BATCH_SIZE);
+        ctx.raster.backward(ctx.mesh, ctx.tex, order,
+                            gpu_id * views_per_gpu + b * CUDA_BATCH_SIZE,
+                            w_rgb);
+      }
+
+      // Here we need a reduction so all the gpus have the complete gradient
+      ctx.raster.laplacian_reg(ctx.mesh, lambda);
+      ctx.mesh_optim.step(ctx.mesh.verts.ptr, ctx.mesh.grads.ptr,
+                          ctx.mesh.n_verts * 3);
+      if (iter >= tex_start)
+        ctx.tex_optim.step(ctx.tex.data.ptr, ctx.tex.grads.ptr,
+                           (size_t)ctx.tex.w * ctx.tex.h * 3);
+
+      cudaDeviceSynchronize();
+    };
 
     auto start_gpu = std::chrono::high_resolution_clock::now();
-    for (int b = 0; b < rounds; ++b) {
-
-      if (USE_CUDA) {
-        // GPU
-        cuda_raster.forward(opt_mesh_device, opt_tex_device, order,
-                            b * CUDA_BATCH_SIZE);
-        cuda_raster.backward(opt_mesh_device, opt_tex_device, order,
-                             b * CUDA_BATCH_SIZE, w_rgb);
-      }
-
-      if (USE_CPP) {
-        for (int i = 0; i < CUDA_BATCH_SIZE; ++i) {
-          // cpu
-          int idx = order[b * CUDA_BATCH_SIZE + i];
-          raster.forward(opt_mesh, opt_tex, idx);
-
-          compute_loss(raster.get_image(), gt_views[idx], loss, w_rgb);
-          batch_loss += loss.L2_loss;
-          batch_rgb += loss.L2_rgb;
-
-          raster.backward(loss, opt_mesh, opt_tex, idx, grad, tex_grad);
-        }
-      }
+    if (num_gpus == 1) {
+      per_gpu_work(0);
+    } else {
+      std::vector<std::thread> threads;
+      for (int gpu = 0; gpu < num_gpus; gpu++)
+        threads.emplace_back(per_gpu_work, gpu);
+      for (auto &th : threads)
+        th.join();
     }
 
-    // float lapl_loss = laplacian_smoothing(adjacency, opt_mesh, grad,
-    // lambda);
-
-    // optim.step(opt_mesh.vertices(), grad);
-    // if (iter >= tex_start)
-    //   tex_optim.step(&opt_tex.image().at(0, 0), &tex_grad.at(0, 0),
-    //                  (size_t)opt_tex.get_w() * opt_tex.get_h() * 3);
-
-    cuda_raster.laplacian_reg(opt_mesh_device, lambda);
-    mesh_optim_cu.step(opt_mesh_device.verts.ptr, opt_mesh_device.grads.ptr,
-                       opt_mesh_device.n_verts * 3);
-    if (iter >= tex_start)
-      tex_optim_cu.step(opt_tex_device.data.ptr, opt_tex_device.grads.ptr,
-                        (size_t)opt_tex_device.w * opt_tex_device.h * 3);
-
-    cudaDeviceSynchronize();
-    auto end_gpu_fwd = std::chrono::high_resolution_clock::now();
-    auto duration_gpu = std::chrono::duration_cast<std::chrono::milliseconds>(
-        end_gpu_fwd - start_gpu);
-
-    std::cout << "\n GPU: " << duration_gpu.count() << std::endl;
+    auto end_gpu = std::chrono::high_resolution_clock::now();
+    std::cout << "\n GPU: "
+              << std::chrono::duration_cast<std::chrono::milliseconds>(
+                     end_gpu - start_gpu)
+                     .count()
+              << std::endl;
 
     if (iter % 5 == 0) {
+      cudaSetDevice(0);
+
+      GpuCtx &cx0 = *gpu_ctxs[0];
+      cx0.mesh.verts.get_from_device((float *)opt_mesh.vertices().data());
+      cx0.tex.data.get_from_device(&opt_tex.image().at(0, 0));
+
       for (int idx : {0, 7, 14, 26}) {
-
         Image shaded(WIDTH, HEIGHT, 4);
-
-        opt_mesh_device.verts.get_from_device(
-            (float *)opt_mesh.vertices().data());
-        opt_tex_device.data.get_from_device(&opt_tex.image().at(0, 0));
-
         raster.render_shaded(opt_mesh, opt_tex, idx, shaded);
-        // shaded.write_png(out_dir + "shaded_" + std::to_string(idx) + "_f"
-        // +
-        //                  std::to_string(iter / 5) + ".png");
         shaded.write_png(out_dir + "shaded_" + std::to_string(idx) + "_f" +
                          ".png");
       }
     }
+  }
+  // free
+  for (int gpu = 0; gpu < num_gpus; gpu++) {
+    cudaSetDevice(gpu);
+    delete gpu_ctxs[gpu];
   }
 }
