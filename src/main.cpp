@@ -17,27 +17,35 @@
 #include <numeric>
 #include <random>
 
+struct GpuCtx {
+  int id_device;
+  SoftRasterizerCUDA raster;
+  MeshCUDA mesh;
+  TextureCUDA tex;
+  AdamCUDA mesh_optim, tex_optim;
+
+  GpuCtx(int d, int w, int h, int views, float lr, float lr_tex): id_device(d), raster(w,h,views), mesh_optim(lr), tex_optim(lr_tex){}
+};
+
 int main(int argc, char **argv) {
 
   std::string dataset = (argc > 1) ? argv[1] : "demon";
-  float lambda = (argc > 2) ? std::stof(argv[2]) : 420.0f;
-  std::string run = (argc > 2) ? argv[2] : "420";
-
-  int CUDA_BATCH_SIZE = 20;
+  int CUDA_BATCH_SIZE = (argc > 2) ? std::stof(argv[2]) : 20;
+  int num_gpus = (argc > 3) ? std::stof(argv[3]) : 1;
+  float lambda = (argc > 4) ? std::stof(argv[4]) : 420.0f;
+  std::string run = (argc > 4) ? argv[4] : "420";
 
   SoftRasterizerCPU raster;
-  SoftRasterizerCUDA cuda_raster{WIDTH, HEIGHT, CUDA_BATCH_SIZE};
 
   int n_views = 41;
   int n_iters = 600;
-  // 10000;
 
   float scale;
 
   bool USE_CUDA = true;
   bool USE_CPP = false;
 
-  std::string path = "../../data/" + dataset + "/";
+  std::string path = "../data/" + dataset + "/";
 
   std::filesystem::create_directories(path + "train_views");
   std::filesystem::create_directories(path + "render_views");
@@ -61,8 +69,6 @@ int main(int argc, char **argv) {
 
   //------- Optim ----------
   // :::::Mesh:::
-  // device
-  MeshCUDA opt_mesh_device;
   // host
   Mesh opt_mesh;
   create_sphere(opt_mesh, center, 0.8 * scale, NUM_FACES_START);

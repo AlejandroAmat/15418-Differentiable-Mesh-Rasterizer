@@ -1,7 +1,9 @@
 cmake_minimum_required(VERSION 3.18)
-set(CMAKE_C_COMPILER   /usr/bin/gcc-11)
-set(CMAKE_CXX_COMPILER /usr/bin/g++-11)
-set(CMAKE_CUDA_HOST_COMPILER /usr/bin/g++-11)
+if(EXISTS /usr/bin/g++-11)
+  set(CMAKE_C_COMPILER   /usr/bin/gcc-11)
+  set(CMAKE_CXX_COMPILER /usr/bin/g++-11)
+  set(CMAKE_CUDA_HOST_COMPILER /usr/bin/g++-11)
+endif()
 project(diff_rast_418 LANGUAGES CXX CUDA)
 
 if(MSVC)
