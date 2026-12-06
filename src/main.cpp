@@ -20,8 +20,8 @@
 int main(int argc, char **argv) {
 
   std::string dataset = (argc > 1) ? argv[1] : "demon";
-  float lambda = (argc > 2) ? std::stof(argv[1]) : 420.0f;
-  std::string run = (argc > 2) ? argv[1] : "420";
+  float lambda = (argc > 2) ? std::stof(argv[2]) : 420.0f;
+  std::string run = (argc > 2) ? argv[2] : "420";
 
   int CUDA_BATCH_SIZE = 20;
 
