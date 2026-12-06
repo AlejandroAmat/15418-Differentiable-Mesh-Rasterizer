@@ -913,14 +913,13 @@ bwd_render_stride(int *ranges, int *faces_sorted, FaceData *face_data,
     // start += LOAD_PHASE;
   }
 }
-__global__ void bwd_render(int *ranges, int *faces_sorted, FaceData *face_data,
-                           RasterParamsDevice params, float *render_targets,
-                           float *accums, float *lmax, float *wsum,
-                           int num_faces, float *texture, int *faces_uvs,
-                           float *uvs, int text_w, int text_h, short *bbox,
-                           float *text_grads, float *mesh_grads,
-                           float *gt_images, float w_rgb, int num_verts,
-                           int *faces) {
+__global__ void __launch_bounds__(256, 6)
+    bwd_render(int *ranges, int *faces_sorted, FaceData *face_data,
+               RasterParamsDevice params, float *render_targets, float *accums,
+               float *lmax, float *wsum, int num_faces, float *texture,
+               int *faces_uvs, float *uvs, int text_w, int text_h, short *bbox,
+               float *text_grads, float *mesh_grads, float *gt_images,
+               float w_rgb, int num_verts, int *faces) {
 
   int view_id = blockIdx.z;
   int thread_id = threadIdx.y * BLOCK_X + threadIdx.x;

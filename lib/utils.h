@@ -3,8 +3,8 @@
 #include <cmath>
 #include <iostream>
 
-#define WIDTH 800
-#define HEIGHT 800
+#define WIDTH 1200
+#define HEIGHT 1200
 #define NUM_FACES_START 3000
 #define BATCH_SIZE 20
 #define MAX_CAMS 60
