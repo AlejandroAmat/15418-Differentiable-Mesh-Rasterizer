@@ -1,5 +1,6 @@
 #include "device_buffer.h"
 #include "geometry.h"
+#include "im_viewer.h"
 #include "image.h"
 #include "loss.h"
 #include "mesh.h"
@@ -12,7 +13,9 @@
 #include "texture.h"
 #include <chrono>
 #include <cstdio>
+#include <cstdlib>
 #include <filesystem>
+#include <fstream>
 #include <iostream>
 #include <numeric>
 #include <random>
@@ -34,12 +37,15 @@ struct GpuCtx {
 };
 
 int main(int argc, char **argv) {
+  setenv("CUDA_MODULE_LOADING", "EAGER", 0);
 
   std::string dataset = (argc > 1) ? argv[1] : "demon";
   int CUDA_BATCH_SIZE = (argc > 2) ? std::stof(argv[2]) : 20;
   int num_gpus = (argc > 3) ? std::stof(argv[3]) : 1;
-  float lambda = (argc > 4) ? std::stof(argv[4]) : 420.0f;
-  std::string run = (argc > 4) ? argv[4] : "420";
+  int port = (argc > 4) ? std::stoi(argv[4]) : 0;
+  bool generate = (argc > 5) && std::string(argv[5]) == "generate";
+  float lambda = (argc > 6) ? std::stof(argv[6]) : 420.0f;
+  std::string run = (argc > 6) ? argv[6] : "420";
 
   SoftRasterizerCPU raster;
 
@@ -60,8 +66,6 @@ int main(int argc, char **argv) {
   std::filesystem::create_directories(path + "opt_views");
   std::string out_dir = path + "opt_views/lambda_" + run + "/";
   std::filesystem::create_directories(out_dir);
-
-  bool generate = false;
 
 // NCLL comm
 #ifdef USE_NCCL
@@ -175,7 +179,36 @@ int main(int argc, char **argv) {
     ctx.mesh.upload_to_device(opt_mesh);
     ctx.raster.init_allocate(n_views, (int)opt_mesh.faces().size(), gt_views,
                              opt_mesh.vertices().size());
+
+    ctx.mesh_optim.resize(ctx.mesh.n_verts * 3);
+    ctx.tex_optim.resize((size_t)ctx.tex.w * ctx.tex.h * 3);
   }
+
+  // for demo,  liveserver
+  StreamViewer viewer;
+  SoftRasterizerCUDA *preview = nullptr;
+  std::vector<int> preview_views = {0, 7, 14, 26};
+  cudaSetDevice(0);
+  preview = new SoftRasterizerCUDA(WIDTH, HEIGHT, 4);
+  preview->init_allocate(n_views, (int)opt_mesh.faces().size(), gt_views,
+                         opt_mesh.vertices().size());
+  preview->set_sigma(0.06f);
+  bool live = port && viewer.init(port, 0);
+  if (live)
+    viewer.wait_for_start();
+
+  auto snapshot = [&](const std::string &tag) {
+    cudaSetDevice(0);
+    GpuCtx &v0 = *gpu_ctxs[0];
+    preview->forward(v0.mesh, v0.tex, preview_views, 0);
+    Image img(WIDTH, HEIGHT, 4);
+    for (int k = 0; k < (int)preview_views.size(); k++) {
+      preview->get_image(k, img);
+      img.write_png(out_dir + tag + "_view" + std::to_string(preview_views[k]) +
+                    ".png");
+    }
+  };
+  snapshot("iter_start");
 
   for (int iter = 0; iter < n_iters; iter++) {
     // Info seen by all GPUs
@@ -204,10 +237,16 @@ int main(int argc, char **argv) {
         cx.mesh.upload_to_device(opt_mesh);
         cx.raster.realloc(cx.mesh.n_faces, cx.mesh.n_verts);
         cx.mesh_optim.set_lr(lr);
+        cx.mesh_optim.resize(cx.mesh.n_verts * 3);
       }
 
       lambda *= 2;
       last_subdiv = iter;
+
+      if (preview) {
+        cudaSetDevice(0);
+        preview->realloc(gpu_ctxs[0]->mesh.n_faces, gpu_ctxs[0]->mesh.n_verts);
+      }
     }
 
     if (iter > 400 && iter % 30 == 0) {
@@ -279,28 +318,24 @@ int main(int argc, char **argv) {
     }
 
     auto end_gpu = std::chrono::high_resolution_clock::now();
-    std::cout << "\n GPU: "
-              << std::chrono::duration_cast<std::chrono::milliseconds>(
-                     end_gpu - start_gpu)
-                     .count()
-              << std::endl;
 
-    // if (iter % 5 == 0) {
-    //   cudaSetDevice(0);
+    if (iter == 120 || iter == 240 || iter == n_iters - 1)
+      snapshot("iter" + std::to_string(iter));
 
-    //   GpuCtx &cx0 = *gpu_ctxs[0];
-    //   cx0.mesh.verts.get_from_device((float *)opt_mesh.vertices().data());
-    //   cx0.tex.data.get_from_device(&opt_tex.image().at(0, 0));
+    if (live && viewer.want_frame()) {
+      float ms =
+          std::chrono::duration<float, std::milli>(end_gpu - start_gpu).count();
+      cudaSetDevice(0);
+      GpuCtx &v0 = *gpu_ctxs[0];
+      preview->forward(v0.mesh, v0.tex, preview_views, 0);
+      viewer.update(preview->render_targets(), WIDTH, HEIGHT, 4, iter, ms);
+    }
 
-    //   for (int idx : {0, 7, 14, 26}) {
-    //     Image shaded(WIDTH, HEIGHT, 4);
-    //     raster.render_shaded(opt_mesh, opt_tex, idx, shaded);
-    //     shaded.write_png(out_dir + "shaded_" + std::to_string(idx) + "_f" +
-    //                      ".png");
-    //   }
-    // }
+    if (live)
+      viewer.throttle();
   }
-  // free
+
+// free
 #ifdef USE_NCCL
   if (num_gpus > 1)
     for (auto &cm : comms)

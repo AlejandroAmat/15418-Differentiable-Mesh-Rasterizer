@@ -31,6 +31,7 @@ void Image::read_from_file(const std::string &f_in) {
       at(x, y) = (unsigned char)f.get() / 255.0f;
 }
 
+//  LLM assisted
 void Image::write_png(const std::string &f_out) const {
   std::vector<unsigned char> buf((size_t)m_w * m_h * m_c);
   for (size_t i = 0; i < buf.size(); ++i)
@@ -38,7 +39,7 @@ void Image::write_png(const std::string &f_out) const {
         (unsigned char)std::lround(std::clamp(m_data[i], 0.0f, 1.0f) * 255.0f);
   stbi_write_png(f_out.c_str(), m_w, m_h, m_c, buf.data(), m_w * m_c);
 }
-
+// LLM assisted
 void Image::read_png(const std::string &f_in) {
   int n;
   unsigned char *px = stbi_load(f_in.c_str(), &m_w, &m_h, &n, m_c);

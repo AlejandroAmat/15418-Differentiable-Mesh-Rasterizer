@@ -37,6 +37,12 @@ add_executable(diff_rast_418
   src/cu/optimizer_cu.cu
 )
 
+set(BATCH 20 CACHE STRING "views per iteration (BATCH_SIZE)")
+target_compile_definitions(diff_rast_418 PRIVATE BATCH_SIZE=${BATCH})
+
+set(RES 800 CACHE STRING "image width/height")
+target_compile_definitions(diff_rast_418 PRIVATE WIDTH=${RES} HEIGHT=${RES})
+
 option(USE_NCCL "Use NCCL" OFF)
 if(USE_NCCL)
   find_library(NCCL_LIB nccl REQUIRED)
@@ -46,8 +52,17 @@ endif()
 
 target_compile_options(diff_rast_418 PRIVATE
     $<$<COMPILE_LANGUAGE:CUDA>:-lineinfo --use_fast_math>)
-    
+
 find_package(CUDAToolkit REQUIRED)
 target_link_libraries(diff_rast_418 PRIVATE CUDA::cudart)
 
 target_include_directories(diff_rast_418 PRIVATE lib src/cu)
+
+
+find_package(Threads REQUIRED)
+target_sources(diff_rast_418 PRIVATE src/im_viewer/im_viewer.cpp src/cu/im_viewer.cu)
+target_link_libraries(diff_rast_418 PRIVATE Threads::Threads)
+if(WIN32)
+  target_link_libraries(diff_rast_418 PRIVATE ws2_32)
+endif()
+

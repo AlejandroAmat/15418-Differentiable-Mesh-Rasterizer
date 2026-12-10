@@ -22,15 +22,18 @@ __global__ void _step(const float *grads, size_t n, float *_m_m, float *_m_v,
   params[id] -= lr * (m * c1) / (sqrtf(v * c2) + eps);
 }
 
+void AdamCUDA::resize(size_t n) {
+  m_m.resize(n);
+  m_m.set_zero();
+  m_v.resize(n);
+  m_v.set_zero();
+  m_t = 0;
+}
+
 void AdamCUDA::step(float *params, const float *grads, size_t n) {
 
-  if (m_m.n != n) {
-    m_m.resize(n);
-    m_m.set_zero();
-    m_v.resize(n);
-    m_v.set_zero();
-    m_t = 0;
-  }
+  if (m_m.n != n)
+    resize(n);
 
   m_t++;
   float c1 = 1.0 / (1.0f - std::pow(m_b1, m_t));

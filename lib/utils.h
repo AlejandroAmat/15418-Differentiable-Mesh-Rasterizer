@@ -3,10 +3,16 @@
 #include <cmath>
 #include <iostream>
 
-#define WIDTH 1200
-#define HEIGHT 1200
+#ifndef WIDTH
+#define WIDTH 800
+#endif
+#ifndef HEIGHT
+#define HEIGHT 800
+#endif
 #define NUM_FACES_START 3000
+#ifndef BATCH_SIZE
 #define BATCH_SIZE 20
+#endif
 #define MAX_CAMS 60
 #define BLOCK_SIZE 256
 #define BLOCK_X 16

@@ -31,6 +31,8 @@ public:
     m_params.inv_n = 1.0f / (m_w * m_h * BATCH_SIZE);
   };
 
+  const float *render_targets() const { return m_render_targets.ptr; }
+
   void init_allocate(int total_views, int num_faces,
                      std::vector<Image> &gt_images, int num_verts);
   void realloc(int num_faces, int num_verts);

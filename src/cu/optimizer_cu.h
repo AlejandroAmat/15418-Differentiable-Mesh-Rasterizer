@@ -9,6 +9,8 @@ public:
   void step(float *params, const float *grads, size_t n);
   void set_lr(const float lr) { m_lr = lr; }
 
+  void resize(size_t n);
+
 private:
   float m_lr, m_b1, m_b2, m_eps;
   int m_t = 0;

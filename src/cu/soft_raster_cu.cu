@@ -1,6 +1,8 @@
 #include "soft_raster_cu.h"
 #include <cub/cub.cuh>
 
+// MSVC has no __builtin_clz; adapted from Stack Overflow:
+// https://stackoverflow.com/questions/355967/how-to-use-msvc-intrinsics-to-get-the-equivalent-of-this-gcc-code
 #ifdef _MSC_VER
 #include <intrin.h>
 static inline int __builtin_clz(unsigned int x) {
