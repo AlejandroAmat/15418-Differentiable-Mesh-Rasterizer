@@ -45,23 +45,21 @@
   <ul class="links">
     <li><a href="proposal.pdf">Project Proposal (PDF)</a></li>
     <li><a href="midpoint.pdf">Milestone Report (PDF)</a></li>
-    <li><span>Final Report &middot; Dec 10</span></li>
+    <li><a href="final_report.pdf">Final Report (PDF)</a></li>
   </ul>
 
   <h2>Summary</h2>
-  <p>The idea is to implement an optimized parallel differentiable mesh and texture rasterizer for multi-view image input. First, creating a sequential baseline in C++, and then an optimized CUDA C++ GPU rasterizer to further analyze the forward and backward passes, subdivision, Laplacian smoothing, fused kernels, multi-GPU &amp; single-GPU batching, and a CUDA Graphs implementation in terms of execution time, throughput, and memory bandwidth. Single-GPU performance will be measured on the GHC machines, and for multi-GPU experiments I will use my lab&rsquo;s server with 8&times; NVIDIA RTX A4000 GPUs.</p>
+  <p>I implemented a parallel differentiable mesh and texture rasterizer for multi-view image input. I first wrote a sequential soft rasterizer in C++ as a baseline. I then wrote an optimized CUDA version that has tile-based forward and backward passes, fused loss and gradient kernels, and Laplacian smoothing, midpoint subdivision and Adam all on the GPU. It processes batches of views on one GPU and runs data-parallel across several GPUs with NCCL. Starting from a sphere, it recovers both the shape and the texture of a target mesh from its rendered views.</p>
 
-  <h2>Optimization</h2>
+  <h2>Results</h2>
   <figure>
-    <video src="assets/optimization.mp4" poster="assets/poster.jpg" autoplay loop muted playsinline controls></video>
-    <figcaption>Evolution of optimized mesh in current C++ implementation (four views). Texture optimization not implemented yet.</figcaption>
+    <video src="assets/sunfire_optimization.mp4" poster="assets/sunfire_poster.jpg" autoplay loop muted playsinline controls></video>
+    <figcaption>Sunfire: joint mesh and texture optimization from a sphere, with the learned texture on the right.</figcaption>
   </figure>
   <figure>
-    <img src="assets/sphere_to_shape.png" alt="Optimized mesh at the start, midway, and at the end of the optimization, from four views">
-    <figcaption>Evolution of optimized mesh in current C++ implementation. Texture optimization not implemented yet.</figcaption>
+    <video src="assets/nemesis_optimization.mp4" poster="assets/nemesis_poster.jpg" autoplay loop muted playsinline controls></video>
+    <figcaption>Nemesis: joint mesh and texture optimization from a sphere, with the learned texture on the right.</figcaption>
   </figure>
-
-  <footer>Updates and results will be posted on this page.</footer>
 </main>
 </body>
 </html>

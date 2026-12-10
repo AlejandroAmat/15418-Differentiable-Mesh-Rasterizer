@@ -1,11 +1,15 @@
-# Differentiable Mesh Rasterizer
+# Parallel Differentiable Mesh Rasterization
 
-A soft rasterizer (SoftRas-style) written in C++ from scratch. Instead of a hard inside/outside test, each triangle contributes a smooth sigmoid of its signed distance to every pixel, and those contributions are blended across faces, so the rendered image is differentiable with respect to the vertex positions. Given renders of a target mesh from multiple cameras, I start from a sphere and optimize its vertices with the gradients of the image loss until it matches the target. This repo is the sequential CPU starter code and serves as the baseline for comparison. Still missing texture optimization, but that's probably it for the CPU side.
+15-418/618 Final Project, Alejandro Amat.
 
-This is my final project for 15-618. The plan is to make it much faster in CUDA: parallelize the forward and backward passes, batch across views, and write optimized and fused kernels, including the gradient accumulation. I also want to move the rest of the pipeline to the GPU (Laplacian smoothing, the losses, the optimizers) and use CUDA graphs to cut launch overhead per iteration. For multi-GPU, the idea is data parallelism over views. Everything gets benchmarked against this sequential version.
+This is a SoftRas-style differentiable soft rasterizer, written from scratch in C++ and CUDA. It doesn't do a hard inside/outside test. Instead, every triangle adds a smooth sigmoid of its signed distance to each nearby pixel, and those contributions are blended across faces. That makes the rendered image differentiable with respect to the vertex positions and the texture. The program takes renders of a target mesh from 41 cameras and starts from a textured sphere. It then optimizes the sphere's vertices and a 512x512 texture with Adam until its renders match the target.
 
-## Demo
+## Results
 
-Optimizing the demon mesh from a sphere (full video: [grid.mp4](data/demon/opt_views/lambda_420/grid.mp4)):
+Sunfire (full video: [figures/sunfire_optimization.mp4](figures/sunfire_optimization.mp4))
 
-![demon optimization](data/demon/opt_views/lambda_420/grid.gif)
+![sunfire optimization](figures/sunfire_optimization.gif)
+
+Nemesis (full video: [figures/nemesis_optimization.mp4](figures/nemesis_optimization.mp4))
+
+![nemesis optimization](figures/nemesis_optimization.gif)

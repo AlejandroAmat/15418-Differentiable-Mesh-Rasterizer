@@ -6,3 +6,7 @@ logs*
 *log
 *png
 *mp4
+!figures/sunfire_optimization.mp4
+!figures/nemesis_optimization.mp4
+!docs/assets/sunfire_optimization.mp4
+!docs/assets/nemesis_optimization.mp4
