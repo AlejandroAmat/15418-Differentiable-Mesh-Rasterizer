@@ -1,4 +1,8 @@
-build/
+build*/
 opt_views
 /data
 f.py
+logs*
+*log
+*png
+*mp4
